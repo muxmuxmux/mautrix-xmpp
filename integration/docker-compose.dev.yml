@@ -4,7 +4,7 @@
 #   XMPPX_TEST_SERVER=localhost:5222 XMPPX_TEST_CA=integration/.certs/ca.crt go test ./pkg/xmppx/...
 services:
   prosody:
-    image: prosodyim/prosody:13.0@sha256:0d4efc7c11018dfd863c9a25495efe706027de357a58a18ef02f8c484fb264ed
+    image: prosodyim/prosody:13.0@sha256:12bc0b9b5ff8e2198557e53c7261dce90728557ecf0f1906c4eea3869a6bee44
     entrypoint: ["/entrypoint-test.sh"]
     volumes:
       - ./prosody/prosody.cfg.lua:/etc/prosody/prosody.cfg.lua:ro
