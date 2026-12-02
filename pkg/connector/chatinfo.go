@@ -26,6 +26,7 @@ func (c *XMPPClient) GetCapabilities(_ context.Context, portal *bridgev2.Portal)
 		maxSize = c.upload.MaxFileSize
 	}
 	hasUpload := c.upload != nil
+	canBlock := !isMUC && c.blocking
 	c.mu.Unlock()
 	fileCaps := event.FileFeatureMap{}
 	if hasUpload {
@@ -46,6 +47,9 @@ func (c *XMPPClient) GetCapabilities(_ context.Context, portal *bridgev2.Portal)
 	if !hasUpload {
 		id += "+noupload"
 	}
+	if canBlock {
+		id += "+block"
+	}
 	return &event.RoomFeatures{
 		ID:                  id,
 		File:                fileCaps,
@@ -55,6 +59,7 @@ func (c *XMPPClient) GetCapabilities(_ context.Context, portal *bridgev2.Portal)
 		Reaction:            event.CapLevelFullySupported,
 		ReadReceipts:        true,
 		TypingNotifications: !isMUC,
+		BlockUser:           canBlock,
 	}
 }
 

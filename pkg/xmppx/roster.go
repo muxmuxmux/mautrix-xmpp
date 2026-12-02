@@ -28,6 +28,13 @@ func (s *Session) Roster(ctx context.Context) ([]RosterItem, error) {
 	return res.Items, nil
 }
 
+// RemoveRosterItem removes a contact from the account's roster (RFC 6121
+// §2.5). The server also cancels the presence subscriptions in both
+// directions and pushes the removal back to us.
+func (s *Session) RemoveRosterItem(ctx context.Context, jid string) error {
+	return s.IQ(ctx, "set", "", rosterQuery{Items: []RosterItem{{JID: jid, Subscription: "remove"}}}, nil)
+}
+
 // VCard is the subset of XEP-0054 vcard-temp the bridge uses.
 type VCard struct {
 	XMLName  xml.Name `xml:"vcard-temp vCard"`

@@ -40,9 +40,11 @@ type XMPPClient struct {
 	roster     map[string]xmppx.RosterItem
 	rooms      map[string]*mucRoom
 	accountMAM bool
-	upload     *xmppx.UploadService
-	lastSeen   time.Time
-	lastSaved  time.Time
+	// blocking is whether the server supports XEP-0191 Blocking Command.
+	blocking  bool
+	upload    *xmppx.UploadService
+	lastSeen  time.Time
+	lastSaved time.Time
 
 	// Seams for unit tests; set to the real implementations by
 	// newXMPPClient.
@@ -75,6 +77,7 @@ var (
 	_ bridgev2.ReactionHandlingNetworkAPI      = (*XMPPClient)(nil)
 	_ bridgev2.ReadReceiptHandlingNetworkAPI   = (*XMPPClient)(nil)
 	_ bridgev2.TypingHandlingNetworkAPI        = (*XMPPClient)(nil)
+	_ bridgev2.UserBlockingNetworkAPI          = (*XMPPClient)(nil)
 	_ xmppx.Handler                            = (*XMPPClient)(nil)
 	_ xmppx.ManagerEvents                      = (*XMPPClient)(nil)
 )
@@ -284,12 +287,15 @@ func (c *XMPPClient) OnSessionStarted(ctx context.Context, s *xmppx.Session) err
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to discover HTTP upload service")
 	}
+	blocking := c.discoverBlocking(ctx, s, info)
 	c.mu.Lock()
 	c.accountMAM = info.HasFeature(xmppx.NSMAM)
 	c.upload = upload
+	c.blocking = blocking
 	c.mu.Unlock()
 	log.Info().
 		Bool("mam", info.HasFeature(xmppx.NSMAM)).
+		Bool("blocking", blocking).
 		Bool("upload", upload != nil).
 		Bool("stream_management", s.StreamManagementEnabled()).
 		Int("roster_size", len(roster)).
