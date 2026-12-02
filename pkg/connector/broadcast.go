@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"maunium.net/go/mautrix/bridgev2/networkid"
 	"mellium.im/xmpp/jid"
 
 	"github.com/keplersj/mautrix-xmpp/pkg/xmppx"
@@ -41,11 +42,11 @@ type ContactPresence struct {
 // no presence) reads the archives for new messages.
 const DefaultQuietPollInterval = time.Minute
 
-func (xc *XMPPConnector) mayBroadcast(kind BroadcastKind) bool {
-	if xc.MayBroadcast == nil {
+func (c *XMPPClient) mayBroadcast(kind BroadcastKind, chat networkid.PortalKey) bool {
+	if c.main.MayBroadcast == nil {
 		return true
 	}
-	return xc.MayBroadcast(kind)
+	return c.main.MayBroadcast(c.login, kind, chat)
 }
 
 func (xc *XMPPConnector) quietPollInterval() time.Duration {
@@ -64,7 +65,7 @@ func (c *XMPPClient) RefreshBroadcast() {
 	if !c.connected.Load() {
 		return
 	}
-	if c.announcing.Load() == c.main.mayBroadcast(BroadcastPresence) {
+	if c.announcing.Load() == c.mayBroadcast(BroadcastPresence, networkid.PortalKey{}) {
 		return
 	}
 	c.log.Info().Msg("Presence policy changed, starting a new session")
@@ -74,7 +75,7 @@ func (c *XMPPClient) RefreshBroadcast() {
 // initialPresence is the available presence a new session sends, or nil when
 // the session must stay quiet.
 func (c *XMPPClient) initialPresence() *xmppx.Presence {
-	if !c.main.mayBroadcast(BroadcastPresence) {
+	if !c.mayBroadcast(BroadcastPresence, networkid.PortalKey{}) {
 		return nil
 	}
 	prio := c.main.Config.PresencePriority

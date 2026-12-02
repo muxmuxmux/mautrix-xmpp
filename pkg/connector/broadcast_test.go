@@ -9,9 +9,10 @@ import (
 
 	"github.com/keplersj/mautrix-xmpp/pkg/xmppx"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/networkid"
 )
 
-func deny(BroadcastKind) bool { return false }
+func deny(*bridgev2.UserLogin, BroadcastKind, networkid.PortalKey) bool { return false }
 
 func TestQuietSessionSendsNoPresence(t *testing.T) {
 	tc := newTestClient(t)
@@ -22,7 +23,9 @@ func TestQuietSessionSendsNoPresence(t *testing.T) {
 	if p := tc.initialPresence(); p != nil {
 		t.Fatalf("quiet session would send presence %+v", p)
 	}
-	tc.main.MayBroadcast = func(k BroadcastKind) bool { return k != BroadcastPresence }
+	tc.main.MayBroadcast = func(_ *bridgev2.UserLogin, k BroadcastKind, _ networkid.PortalKey) bool {
+		return k != BroadcastPresence
+	}
 	if p := tc.initialPresence(); p != nil {
 		t.Fatalf("presence denied but would send %+v", p)
 	}
@@ -59,7 +62,11 @@ func TestReceiptsFollowPolicy(t *testing.T) {
 	}
 
 	tc = newTestClient(t)
-	tc.main.MayBroadcast = deny
+	var asked []networkid.PortalKey
+	tc.main.MayBroadcast = func(_ *bridgev2.UserLogin, k BroadcastKind, chat networkid.PortalKey) bool {
+		asked = append(asked, chat)
+		return false
+	}
 	sent = captureSends(tc)
 	events := tc.handle(receiptRequest())
 	select {
@@ -69,6 +76,9 @@ func TestReceiptsFollowPolicy(t *testing.T) {
 	}
 	if len(events) != 1 {
 		t.Fatalf("the message itself must still arrive, got %d events", len(events))
+	}
+	if len(asked) != 1 || asked[0] != makeDMPortalKey(aliceJID, jid.MustParse(bobJID)) {
+		t.Fatalf("the receipt must be decided for its chat, asked %v", asked)
 	}
 }
 

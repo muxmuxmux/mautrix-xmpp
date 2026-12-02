@@ -33,10 +33,11 @@ type XMPPConnector struct {
 
 	// MayBroadcast, when set, decides whether a session announces the user:
 	// available presence (and with it group chat joins) and delivery
-	// receipts. Nil announces everything. A session that may not announce
-	// presence stays quiet and reads new messages from the archives; call
-	// XMPPClient.RefreshBroadcast after the answer changes.
-	MayBroadcast func(kind BroadcastKind) bool
+	// receipts. chat is the receipt's chat, empty for presence. Nil announces
+	// everything. A session that may not announce presence stays quiet and
+	// reads new messages from the archives; call XMPPClient.RefreshBroadcast
+	// after the answer changes.
+	MayBroadcast func(login *bridgev2.UserLogin, kind BroadcastKind, chat networkid.PortalKey) bool
 	// QuietPollInterval is how often a quiet session reads the archives;
 	// zero means DefaultQuietPollInterval.
 	QuietPollInterval time.Duration
