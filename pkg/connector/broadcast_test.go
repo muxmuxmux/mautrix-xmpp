@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"encoding/xml"
 	"testing"
 	"time"
 
@@ -121,5 +122,15 @@ func TestContactPresence(t *testing.T) {
 	}
 	if got[1].Available {
 		t.Errorf("second = %+v", got[1])
+	}
+}
+
+func TestInvisibleCommandShape(t *testing.T) {
+	raw, err := xml.Marshal(invisibleCommand{Probe: "false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `<invisible xmlns="urn:xmpp:invisible:0" probe="false"></invisible>` {
+		t.Fatalf("invisible command = %s", raw)
 	}
 }

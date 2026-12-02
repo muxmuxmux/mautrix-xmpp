@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"encoding/xml"
 	"sync"
 	"time"
 
@@ -90,11 +91,26 @@ func (c *XMPPClient) resetContactPresence() {
 	}
 }
 
+// NSInvisible is XEP-0186 Invisible Command.
+const NSInvisible = "urn:xmpp:invisible:0"
+
+// invisibleCommand asks the server to route messages to this session without
+// broadcasting its presence. probe='false' keeps the server from probing
+// contacts on our behalf.
+type invisibleCommand struct {
+	XMLName xml.Name `xml:"urn:xmpp:invisible:0 invisible"`
+	Probe   string   `xml:"probe,attr"`
+}
+
 // startQuiet sets up a session that announces nothing: no initial presence and
 // no room joins. Without available presence the server keeps 1:1 messages for
-// later instead of routing them to this session (RFC 6121 8.5.2.1.1), so new
-// messages are read from the account and room archives on a timer.
+// later instead of routing them to this session (RFC 6121 8.5.2.1.1). Where
+// the server offers XEP-0186, the session becomes invisible so 1:1 messages
+// still arrive live. Either way new messages are also read from the account
+// and room archives on a timer, which covers servers without XEP-0186 and
+// rooms, which a quiet session never joins.
 func (c *XMPPClient) startQuiet(ctx context.Context, s *xmppx.Session) {
+	c.goInvisible(ctx, s)
 	c.watchBookmarkedRooms(ctx, s)
 	c.mu.Lock()
 	if c.lastSeen.IsZero() {
@@ -102,6 +118,23 @@ func (c *XMPPClient) startQuiet(ctx context.Context, s *xmppx.Session) {
 	}
 	c.mu.Unlock()
 	go c.pollQuiet(zerolog.Ctx(ctx).WithContext(context.Background()), s)
+}
+
+// goInvisible sends the XEP-0186 invisible command when the server offers it.
+// It never sends presence: an invisible session receives messages without one.
+func (c *XMPPClient) goInvisible(ctx context.Context, s *xmppx.Session) bool {
+	log := zerolog.Ctx(ctx)
+	info, err := s.DiscoInfo(ctx, c.account.Domain().String())
+	if err != nil || !info.HasFeature(NSInvisible) {
+		log.Debug().Err(err).Msg("Server offers no invisibility; reading archives only")
+		return false
+	}
+	if err = s.IQ(ctx, "set", "", invisibleCommand{Probe: "false"}, nil); err != nil {
+		log.Warn().Err(err).Msg("Failed to become invisible; reading archives only")
+		return false
+	}
+	log.Debug().Msg("Session is invisible")
+	return true
 }
 
 // watchBookmarkedRooms registers the autojoin rooms without joining them, so
