@@ -237,15 +237,7 @@ func (c *XMPPClient) sameSender(a, b *incoming) bool {
 func (c *XMPPClient) catchUp(ctx context.Context, s *xmppx.Session, lastSeen time.Time) {
 	log := zerolog.Ctx(ctx).With().Str("action", "mam catch-up").Logger()
 	ctx = log.WithContext(ctx)
-	c.mu.Lock()
-	accountMAM := c.accountMAM
-	var rooms []string
-	for key, room := range c.rooms {
-		if room.joined && room.mam {
-			rooms = append(rooms, key)
-		}
-	}
-	c.mu.Unlock()
+	accountMAM, rooms := c.catchUpSources()
 	if lastSeen.IsZero() {
 		// Fresh login: history comes from per-portal backfill instead.
 		c.noteSeen(time.Now())
@@ -261,6 +253,22 @@ func (c *XMPPClient) catchUp(ctx context.Context, s *xmppx.Session, lastSeen tim
 	for _, room := range rooms {
 		c.catchUpArchive(ctx, s, xmppx.MAMQuery{Archive: room, Start: since}, lastSeen)
 	}
+}
+
+// catchUpSources reports whether the account archive is read and which room
+// archives are: joined rooms, and in a quiet session the rooms it watches
+// without joining.
+func (c *XMPPClient) catchUpSources() (bool, []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var rooms []string
+	quiet := !c.announcing.Load()
+	for key, room := range c.rooms {
+		if room.mam && (room.joined || quiet) {
+			rooms = append(rooms, key)
+		}
+	}
+	return c.accountMAM, rooms
 }
 
 func (c *XMPPClient) catchUpArchive(ctx context.Context, s *xmppx.Session, q xmppx.MAMQuery, lastSeen time.Time) {

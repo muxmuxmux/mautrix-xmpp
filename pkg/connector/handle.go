@@ -167,7 +167,8 @@ func (c *XMPPClient) HandleMessage(s *xmppx.Session, msg *xmppx.Message) {
 
 	// Answer delivery receipt requests in 1:1 chats (XEP-0184 §5.4): the
 	// message has reached the user's Matrix account.
-	if !in.isMUC && msg.ReceiptRequest != nil && !in.sender.IsFromMe && carbon == "" && msg.ID != "" && msg.Body != "" {
+	if !in.isMUC && msg.ReceiptRequest != nil && !in.sender.IsFromMe && carbon == "" && msg.ID != "" && msg.Body != "" &&
+		c.main.mayBroadcast(BroadcastReceipt) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

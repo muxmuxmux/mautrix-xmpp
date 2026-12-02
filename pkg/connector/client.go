@@ -30,6 +30,8 @@ type XMPPClient struct {
 
 	badCredentials atomic.Bool
 	connected      atomic.Bool
+	// announcing is whether the current session sent available presence.
+	announcing atomic.Bool
 	// state is the connection state for the logins metric, one of the
 	// metrics.State* constants.
 	state atomic.Pointer[string]
@@ -264,9 +266,13 @@ func (c *XMPPClient) OnSessionStarted(ctx context.Context, s *xmppx.Session) err
 	if err = s.EnableCarbons(ctx); err != nil {
 		log.Warn().Err(err).Msg("Failed to enable message carbons")
 	}
-	prio := c.main.Config.PresencePriority
-	if err = s.SendPresence(ctx, &xmppx.Presence{Priority: &prio}); err != nil {
-		return fmt.Errorf("failed to send presence: %w", err)
+	initial := c.initialPresence()
+	announce := initial != nil
+	c.announcing.Store(announce)
+	if announce {
+		if err = s.SendPresence(ctx, initial); err != nil {
+			return fmt.Errorf("failed to send presence: %w", err)
+		}
 	}
 
 	info, err := s.DiscoInfo(ctx, "")
@@ -286,9 +292,14 @@ func (c *XMPPClient) OnSessionStarted(ctx context.Context, s *xmppx.Session) err
 		Bool("upload", upload != nil).
 		Bool("stream_management", s.StreamManagementEnabled()).
 		Int("roster_size", len(roster)).
+		Bool("announcing", announce).
 		Msg("Connected to XMPP server")
 
-	c.joinBookmarkedRooms(ctx, s)
+	if announce {
+		c.joinBookmarkedRooms(ctx, s)
+	} else {
+		c.startQuiet(ctx, s)
+	}
 
 	c.connected.Store(true)
 	c.setState(metrics.StateConnected)

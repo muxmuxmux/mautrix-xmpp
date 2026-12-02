@@ -177,9 +177,10 @@ func (c *XMPPClient) updatePortalNick(ctx context.Context, key networkid.PortalK
 	}
 }
 
-// HandlePresence tracks MUC occupants. Contact presence is not bridged in
-// v0.1.0.
+// HandlePresence tracks MUC occupants and passes roster contacts' presence
+// to OnContactPresence.
 func (c *XMPPClient) HandlePresence(s *xmppx.Session, p *xmppx.Presence) {
+	c.handleContactPresence(p)
 	from, err := jid.Parse(p.From)
 	if err != nil || from.Resourcepart() == "" || p.MUCUser == nil {
 		return

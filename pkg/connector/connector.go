@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/configupgrade"
@@ -29,6 +30,19 @@ type XMPPConnector struct {
 	Version string
 	// Commit is reported in the build_info metric.
 	Commit string
+
+	// MayBroadcast, when set, decides whether a session announces the user:
+	// available presence (and with it group chat joins) and delivery
+	// receipts. Nil announces everything. A session that may not announce
+	// presence stays quiet and reads new messages from the archives; call
+	// XMPPClient.RefreshBroadcast after the answer changes.
+	MayBroadcast func(kind BroadcastKind) bool
+	// QuietPollInterval is how often a quiet session reads the archives;
+	// zero means DefaultQuietPollInterval.
+	QuietPollInterval time.Duration
+	// OnContactPresence, when set, receives roster contacts' presence as the
+	// server delivers it.
+	OnContactPresence func(login *bridgev2.UserLogin, presence ContactPresence)
 }
 
 var (

@@ -1,0 +1,190 @@
+package connector
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
+	"mellium.im/xmpp/jid"
+
+	"github.com/keplersj/mautrix-xmpp/pkg/xmppx"
+)
+
+// BroadcastKind is something the client would announce about the user.
+type BroadcastKind int
+
+const (
+	// BroadcastPresence is the session's available presence, which also
+	// covers joining group chats: a join is presence the room's occupants see.
+	BroadcastPresence BroadcastKind = iota
+	// BroadcastReceipt is a XEP-0184 delivery receipt.
+	BroadcastReceipt
+)
+
+// ContactPresence is one contact's presence as the server delivered it.
+type ContactPresence struct {
+	// JID is the contact's bare JID.
+	JID jid.JID
+	// Available is false for unavailable presence.
+	Available bool
+	// Show is "", "chat", "away", "xa" or "dnd".
+	Show string
+	// Status is the contact's status text.
+	Status string
+}
+
+// DefaultQuietPollInterval is how often a quiet session (one that announces
+// no presence) reads the archives for new messages.
+const DefaultQuietPollInterval = time.Minute
+
+func (xc *XMPPConnector) mayBroadcast(kind BroadcastKind) bool {
+	if xc.MayBroadcast == nil {
+		return true
+	}
+	return xc.MayBroadcast(kind)
+}
+
+func (xc *XMPPConnector) quietPollInterval() time.Duration {
+	if xc.QuietPollInterval > 0 {
+		return xc.QuietPollInterval
+	}
+	return DefaultQuietPollInterval
+}
+
+// RefreshBroadcast applies a change of MayBroadcast(BroadcastPresence) to a
+// live session. The session is replaced, so presence and room membership
+// start clean: going quiet ends the old session (contacts see it go offline),
+// and announcing again starts one with available presence, joins the rooms
+// and catches up from the archives.
+func (c *XMPPClient) RefreshBroadcast() {
+	if !c.connected.Load() {
+		return
+	}
+	if c.announcing.Load() == c.main.mayBroadcast(BroadcastPresence) {
+		return
+	}
+	c.log.Info().Msg("Presence policy changed, starting a new session")
+	c.mgr.Reconnect()
+}
+
+// initialPresence is the available presence a new session sends, or nil when
+// the session must stay quiet.
+func (c *XMPPClient) initialPresence() *xmppx.Presence {
+	if !c.main.mayBroadcast(BroadcastPresence) {
+		return nil
+	}
+	prio := c.main.Config.PresencePriority
+	return &xmppx.Presence{Priority: &prio}
+}
+
+// startQuiet sets up a session that announces nothing: no initial presence and
+// no room joins. Without available presence the server keeps 1:1 messages for
+// later instead of routing them to this session (RFC 6121 8.5.2.1.1), so new
+// messages are read from the account and room archives on a timer.
+func (c *XMPPClient) startQuiet(ctx context.Context, s *xmppx.Session) {
+	c.watchBookmarkedRooms(ctx, s)
+	c.mu.Lock()
+	if c.lastSeen.IsZero() {
+		c.lastSeen = time.Now()
+	}
+	c.mu.Unlock()
+	go c.pollQuiet(zerolog.Ctx(ctx).WithContext(context.Background()), s)
+}
+
+// watchBookmarkedRooms registers the autojoin rooms without joining them, so
+// their archives can be read.
+func (c *XMPPClient) watchBookmarkedRooms(ctx context.Context, s *xmppx.Session) {
+	log := zerolog.Ctx(ctx)
+	bookmarks, err := s.Bookmarks(ctx)
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to fetch bookmarks")
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for _, bm := range bookmarks {
+		if !bm.Autojoin {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(bm xmppx.Bookmark) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			c.watchRoom(ctx, s, bm)
+		}(bm)
+	}
+	wg.Wait()
+}
+
+func (c *XMPPClient) watchRoom(ctx context.Context, s *xmppx.Session, bm xmppx.Bookmark) {
+	nick := bm.Nick
+	if nick == "" {
+		nick = c.defaultNick()
+	}
+	room := &mucRoom{jid: bm.JID.Bare(), name: bm.Name, password: bm.Password, occupants: make(map[string]*mucOccupant)}
+	if occ, err := bm.JID.Bare().WithResource(nick); err == nil {
+		room.occupant = occ
+	}
+	info, err := s.DiscoInfo(ctx, room.jid.String())
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().Err(err).Stringer("room", room.jid).Msg("Failed to query room features")
+	}
+	room.mam = info.HasFeature(xmppx.NSMAM)
+	if room.name == "" {
+		room.name = info.IdentityName("conference")
+	}
+	c.mu.Lock()
+	if old, ok := c.rooms[room.jid.String()]; ok && old.subject != nil {
+		room.subject = old.subject
+	}
+	c.rooms[room.jid.String()] = room
+	c.mu.Unlock()
+}
+
+// pollQuiet reads the archives until the session ends.
+func (c *XMPPClient) pollQuiet(ctx context.Context, s *xmppx.Session) {
+	ticker := time.NewTicker(c.main.quietPollInterval())
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.Done():
+			return
+		case <-ticker.C:
+		}
+		c.mu.Lock()
+		since := c.lastSeen
+		c.mu.Unlock()
+		c.catchUp(ctx, s, since)
+	}
+}
+
+// handleContactPresence passes a contact's presence to OnContactPresence.
+func (c *XMPPClient) handleContactPresence(p *xmppx.Presence) {
+	if c.main.OnContactPresence == nil || p.MUCUser != nil {
+		return
+	}
+	switch p.Type {
+	case "", "available", "unavailable":
+	default:
+		return
+	}
+	from, err := parseBareJID(p.From)
+	if err != nil || from.Equal(c.account) {
+		return
+	}
+	c.mu.Lock()
+	_, inRoster := c.roster[from.String()]
+	_, isRoom := c.rooms[from.String()]
+	c.mu.Unlock()
+	if !inRoster || isRoom {
+		return
+	}
+	c.main.OnContactPresence(c.login, ContactPresence{
+		JID:       from,
+		Available: p.Type != "unavailable",
+		Show:      p.Show,
+		Status:    p.Status,
+	})
+}
