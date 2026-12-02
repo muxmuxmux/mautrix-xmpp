@@ -93,6 +93,8 @@ func TestContactPresence(t *testing.T) {
 	var got []ContactPresence
 	tc.main.OnContactPresence = func(_ *bridgev2.UserLogin, p ContactPresence) { got = append(got, p) }
 
+	tc.resetContactPresence()
+	got = got[1:]
 	tc.HandlePresence(nil, &xmppx.Presence{From: bobJID + "/phone", Show: "away", Status: "lunch"})
 	tc.HandlePresence(nil, &xmppx.Presence{From: bobJID + "/phone", Type: "unavailable"})
 	tc.HandlePresence(nil, &xmppx.Presence{From: "eve@example.com/x"})                         // not in roster

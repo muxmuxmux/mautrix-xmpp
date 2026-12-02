@@ -24,6 +24,9 @@ const (
 
 // ContactPresence is one contact's presence as the server delivered it.
 type ContactPresence struct {
+	// Reset marks a new session: drop every earlier presence of this login.
+	// The other fields are empty.
+	Reset bool
 	// JID is the contact's bare JID.
 	JID jid.JID
 	// Available is false for unavailable presence.
@@ -76,6 +79,14 @@ func (c *XMPPClient) initialPresence() *xmppx.Presence {
 	}
 	prio := c.main.Config.PresencePriority
 	return &xmppx.Presence{Priority: &prio}
+}
+
+// resetContactPresence tells OnContactPresence that a new session starts, so
+// presence from the previous one no longer holds.
+func (c *XMPPClient) resetContactPresence() {
+	if c.main.OnContactPresence != nil {
+		c.main.OnContactPresence(c.login, ContactPresence{Reset: true})
+	}
 }
 
 // startQuiet sets up a session that announces nothing: no initial presence and

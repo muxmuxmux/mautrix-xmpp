@@ -266,6 +266,7 @@ func (c *XMPPClient) OnSessionStarted(ctx context.Context, s *xmppx.Session) err
 	if err = s.EnableCarbons(ctx); err != nil {
 		log.Warn().Err(err).Msg("Failed to enable message carbons")
 	}
+	c.resetContactPresence()
 	initial := c.initialPresence()
 	announce := initial != nil
 	c.announcing.Store(announce)
