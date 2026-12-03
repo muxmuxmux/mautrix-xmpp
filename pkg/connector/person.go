@@ -88,3 +88,76 @@ func (c *XMPPClient) RemoveConnection(ctx context.Context, userID networkid.User
 	}
 	return nil
 }
+
+// Connection states reported by ConnectionState.
+const (
+	ConnectionConnected = "connected"
+	ConnectionPending   = "pending"
+)
+
+// contactJID parses a contact's user ID into its bare JID, rejecting group
+// chat occupants and the account itself.
+func (c *XMPPClient) contactJID(userID networkid.UserID) (string, error) {
+	j, isOccupant, err := parseUserID(userID)
+	if err != nil {
+		return "", fmt.Errorf("invalid user ID %q: %w", userID, err)
+	} else if isOccupant {
+		return "", fmt.Errorf("%q is a group chat occupant, not a contact", userID)
+	}
+	bare := j.Bare()
+	if bare.Equal(c.account.Bare()) {
+		return "", fmt.Errorf("%q is this account", userID)
+	}
+	return bare.String(), nil
+}
+
+// AddConnection adds a contact to the account's roster (RFC 6121 §2.3) and
+// asks to see their presence (§3.1). A contact already in the roster keeps
+// its name and groups. The server's roster push updates the local roster,
+// including the pending ask="subscribe" state.
+func (c *XMPPClient) AddConnection(ctx context.Context, userID networkid.UserID) error {
+	bare, err := c.contactJID(userID)
+	if err != nil {
+		return err
+	}
+	item := xmppx.RosterItem{JID: bare}
+	c.mu.Lock()
+	if existing, ok := c.roster[bare]; ok {
+		item.Name = existing.Name
+		item.Groups = existing.Groups
+	}
+	c.mu.Unlock()
+	if err = c.setRosterItem(ctx, item); err != nil {
+		return fmt.Errorf("failed to add %s to the roster: %w", bare, err)
+	}
+	if err = c.sendPresence(ctx, &xmppx.Presence{Type: "subscribe", To: bare}); err != nil {
+		return fmt.Errorf("failed to request a presence subscription from %s: %w", bare, err)
+	}
+	return nil
+}
+
+// ConnectionState reports, from the local roster, whether the account sees
+// the contact's presence (ConnectionConnected), has asked to
+// (ConnectionPending) or neither ("").
+func (c *XMPPClient) ConnectionState(ctx context.Context, userID networkid.UserID) (string, error) {
+	bare, err := c.contactJID(userID)
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	item, ok := c.roster[bare]
+	c.mu.Unlock()
+	return rosterConnectionState(item, ok), nil
+}
+
+func rosterConnectionState(item xmppx.RosterItem, inRoster bool) string {
+	switch {
+	case !inRoster:
+		return ""
+	case item.Subscription == "both" || item.Subscription == "to":
+		return ConnectionConnected
+	case item.Ask == "subscribe":
+		return ConnectionPending
+	}
+	return ""
+}

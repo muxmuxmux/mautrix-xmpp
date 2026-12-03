@@ -53,6 +53,8 @@ type XMPPClient struct {
 	lookupMessage     func(ctx context.Context, id networkid.MessageID) (*database.Message, error)
 	existingReactions func(ctx context.Context, msg networkid.MessageID) ([]*database.Reaction, error)
 	sendStanza        func(ctx context.Context, msg *xmppx.Message, waitAck bool) error
+	setRosterItem     func(ctx context.Context, item xmppx.RosterItem) error
+	sendPresence      func(ctx context.Context, p *xmppx.Presence) error
 
 	stopSaver chan struct{}
 }
@@ -102,6 +104,20 @@ func newXMPPClient(main *XMPPConnector, login *bridgev2.UserLogin, account jid.J
 		return main.br.DB.Reaction.GetAllToMessageBySender(ctx, login.ID, msg, makeUserID(account))
 	}
 	c.sendStanza = c.sendViaSession
+	c.setRosterItem = func(ctx context.Context, item xmppx.RosterItem) error {
+		s, err := c.session()
+		if err != nil {
+			return err
+		}
+		return s.SetRosterItem(ctx, item)
+	}
+	c.sendPresence = func(ctx context.Context, p *xmppx.Presence) error {
+		s, err := c.session()
+		if err != nil {
+			return err
+		}
+		return s.SendPresence(ctx, p)
+	}
 	cfg := &xmppx.Config{
 		JID:               account,
 		Password:          meta.Password,

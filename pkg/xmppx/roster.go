@@ -35,6 +35,14 @@ func (s *Session) RemoveRosterItem(ctx context.Context, jid string) error {
 	return s.IQ(ctx, "set", "", rosterQuery{Items: []RosterItem{{JID: jid, Subscription: "remove"}}}, nil)
 }
 
+// SetRosterItem adds or updates a roster item (RFC 6121 §2.3). The item
+// replaces any existing one, so it must carry the name and groups to keep.
+// The subscription and ask states belong to the server and are not sent.
+func (s *Session) SetRosterItem(ctx context.Context, item RosterItem) error {
+	item.Subscription, item.Ask = "", ""
+	return s.IQ(ctx, "set", "", rosterQuery{Items: []RosterItem{item}}, nil)
+}
+
 // VCard is the subset of XEP-0054 vcard-temp the bridge uses.
 type VCard struct {
 	XMLName  xml.Name `xml:"vcard-temp vCard"`

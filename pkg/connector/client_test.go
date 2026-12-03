@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"encoding/xml"
 	"testing"
 	"time"
 
@@ -46,8 +47,10 @@ func (m memAliases) DeleteLogin(context.Context, networkid.UserLoginID) error { 
 
 type testClient struct {
 	*XMPPClient
-	events    []bridgev2.RemoteEvent
-	sent      []*xmppx.Message
+	events []bridgev2.RemoteEvent
+	sent   []*xmppx.Message
+	// sentXML holds roster sets and presence stanzas as XML, in order.
+	sentXML   []string
 	messages  map[networkid.MessageID]*database.Message
 	reactions map[networkid.MessageID][]*database.Reaction
 	aliases   memAliases
@@ -67,6 +70,15 @@ const (
 	bobJID   = "bob@example.net"
 	roomJID  = "dev@conference.example.net"
 )
+
+func marshalXML(t *testing.T, v any) string {
+	t.Helper()
+	b, err := xml.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
 
 func newTestClient(t *testing.T) *testClient {
 	t.Helper()
@@ -94,6 +106,17 @@ func newTestClient(t *testing.T) *testClient {
 	}
 	c.sendStanza = func(_ context.Context, msg *xmppx.Message, _ bool) error {
 		tc.sent = append(tc.sent, msg)
+		return nil
+	}
+	c.setRosterItem = func(_ context.Context, item xmppx.RosterItem) error {
+		tc.sentXML = append(tc.sentXML, marshalXML(t, struct {
+			XMLName xml.Name           `xml:"jabber:iq:roster query"`
+			Items   []xmppx.RosterItem `xml:"item"`
+		}{Items: []xmppx.RosterItem{item}}))
+		return nil
+	}
+	c.sendPresence = func(_ context.Context, p *xmppx.Presence) error {
+		tc.sentXML = append(tc.sentXML, marshalXML(t, p))
 		return nil
 	}
 	tc.XMPPClient = c
